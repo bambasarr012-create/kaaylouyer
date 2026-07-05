@@ -10,6 +10,7 @@ export type Listing = {
   contact_nom: string;
   contact_whatsapp: string;
   verified: boolean;
+  photos: string[] | null;
   created_at: string;
 };
 

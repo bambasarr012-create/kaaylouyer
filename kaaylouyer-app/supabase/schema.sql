@@ -13,6 +13,7 @@ create table listings (
   contact_nom text not null,
   contact_whatsapp text not null,
   verified boolean default false,
+  photos text[] default '{}',       -- URLs publiques des photos (bucket "listing-photos")
   created_at timestamptz default now()
 );
 
@@ -41,3 +42,30 @@ create policy "Dépôt public d'annonces"
 -- app/api/admin/*) peut vérifier ou supprimer une annonce, en passant par
 -- l'espace /admin protégé par mot de passe. N'ajoute jamais de policy update/delete
 -- publique tant qu'il n'y a pas de vrais comptes utilisateurs.
+
+-- ============================================================================
+-- STOCKAGE DES PHOTOS D'ANNONCES
+-- ============================================================================
+-- Le bucket de stockage ne peut pas être créé par une simple requête SQL classique
+-- côté client : crée-le depuis le Dashboard Supabase, ou exécute le bloc ci-dessous
+-- dans le SQL Editor (fonctionne car il utilise le schéma interne `storage`).
+
+-- 1) Créer le bucket "listing-photos", public en lecture.
+insert into storage.buckets (id, name, public)
+values ('listing-photos', 'listing-photos', true)
+on conflict (id) do nothing;
+
+-- 2) Policy : lecture publique des fichiers du bucket (nécessaire même si le bucket
+--    est "public", pour autoriser explicitement le select sur storage.objects).
+create policy "Lecture publique des photos d'annonces"
+  on storage.objects for select
+  using (bucket_id = 'listing-photos');
+
+-- 3) Policy : upload public dans ce bucket (pas de comptes utilisateurs pour l'instant,
+--    donc tout le monde peut déposer une photo, au même titre que le dépôt d'annonce).
+create policy "Upload public des photos d'annonces"
+  on storage.objects for insert
+  with check (bucket_id = 'listing-photos');
+
+-- Comme pour la table listings, aucune policy update/delete publique n'est créée :
+-- seule la clé service_role (utilisée côté serveur dans /admin) peut retirer une photo.

@@ -1,16 +1,52 @@
 "use client";
 
-import { useState, FormEvent } from "react";
+import { useState, FormEvent, ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { TYPES_BIEN, VILLES } from "@/lib/types";
 import Header from "@/components/Header";
+
+const MAX_PHOTOS = 5;
 
 export default function Deposer() {
   const router = useRouter();
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [previews, setPreviews] = useState<string[]>([]);
+
+  function handlePhotosChange(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    const restant = MAX_PHOTOS - photos.length;
+    const accepted = files.slice(0, restant);
+    setPhotos((prev) => [...prev, ...accepted]);
+    setPreviews((prev) => [...prev, ...accepted.map((f) => URL.createObjectURL(f))]);
+  }
+
+  function removePhoto(index: number) {
+    URL.revokeObjectURL(previews[index]);
+    setPhotos((prev) => prev.filter((_, i) => i !== index));
+    setPreviews((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  async function uploadPhotos(): Promise<string[]> {
+    const urls: string[] = [];
+    for (const file of photos) {
+      const ext = file.name.split(".").pop();
+      const path = `${crypto.randomUUID()}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from("listing-photos")
+        .upload(path, file);
+      if (uploadError) throw uploadError;
+      const { data } = supabase.storage.from("listing-photos").getPublicUrl(path);
+      urls.push(data.publicUrl);
+    }
+    return urls;
+  }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -19,25 +55,30 @@ export default function Deposer() {
     const form = e.currentTarget;
     const fd = new FormData(form);
 
-    const { error } = await supabase.from("listings").insert({
-      type: fd.get("type"),
-      ville: fd.get("ville"),
-      quartier: fd.get("quartier"),
-      prix: Number(fd.get("prix")),
-      pieces: fd.get("pieces") ? Number(fd.get("pieces")) : null,
-      meuble: fd.get("meuble") === "on",
-      description: fd.get("description"),
-      contact_nom: fd.get("nom"),
-      contact_whatsapp: fd.get("whatsapp"),
-      verified: false,
-    });
+    try {
+      const photoUrls = await uploadPhotos();
 
-    setLoading(false);
-    if (error) {
-      setError("Une erreur est survenue. Réessayez ou contactez-nous directement.");
-      console.error(error);
-    } else {
+      const { error: insertError } = await supabase.from("listings").insert({
+        type: fd.get("type"),
+        ville: fd.get("ville"),
+        quartier: fd.get("quartier"),
+        prix: Number(fd.get("prix")),
+        pieces: fd.get("pieces") ? Number(fd.get("pieces")) : null,
+        meuble: fd.get("meuble") === "on",
+        description: fd.get("description"),
+        contact_nom: fd.get("nom"),
+        contact_whatsapp: fd.get("whatsapp"),
+        verified: false,
+        photos: photoUrls,
+      });
+
+      if (insertError) throw insertError;
       setSubmitted(true);
+    } catch (err) {
+      setError("Une erreur est survenue. Réessayez ou contactez-nous directement.");
+      console.error(err);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -73,6 +114,45 @@ export default function Deposer() {
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="block text-xs font-semibold text-indigo mb-1">
+              Photos ({photos.length}/{MAX_PHOTOS})
+            </label>
+            <div className="flex flex-wrap gap-3">
+              {previews.map((src, i) => (
+                <div key={src} className="relative w-20 h-20 rounded-lg overflow-hidden border border-encre/15">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={src} alt={`Photo ${i + 1}`} className="w-full h-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() => removePhoto(i)}
+                    aria-label="Retirer cette photo"
+                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-encre/70 text-white text-xs flex items-center justify-center hover:bg-encre"
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+
+              {photos.length < MAX_PHOTOS && (
+                <label className="w-20 h-20 rounded-lg border-2 border-dashed border-encre/25 flex flex-col items-center justify-center text-encre/50 text-xs cursor-pointer hover:border-terre hover:text-terre transition-colors">
+                  <span className="text-xl leading-none mb-1">+</span>
+                  Ajouter
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handlePhotosChange}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+            <p className="text-[11px] text-encre/45 mt-1.5">
+              Jusqu&apos;à {MAX_PHOTOS} photos. La première sera utilisée comme photo de couverture.
+            </p>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-indigo mb-1">Type de bien</label>
